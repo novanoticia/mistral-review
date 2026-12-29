@@ -252,6 +252,12 @@ FORMATOS_SECRETOS = (
 )
 # Contraseña en una URL: `esquema://usuario:CONTRASEÑA@host`.
 URL_CON_CREDENCIAL = r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]+:)(?!\*\*\*@)[^\s/@]+(@)"
+# Un valor hecho solo de asteriscos (tres o más, escapados o no), con o sin un
+# prefijo público de los de arriba y el `$` final de una expresión regular, es
+# el resultado de tachar algo, no un secreto. Un solo carácter más lo descarta.
+SOLO_ASTERISCOS = re.compile(
+    r"(?:gh[pousr]_|github_pat_|sk-(?:proj-|ant-)?|[sr]k_live_|xox[abprs]-"
+    r"|AKIA|ASIA|AIza|eyJ)?(?:\\*\*){3,}\$?")
 _CABECERA_PEM = r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
 _BASE64_PEM = r"[A-Za-z0-9+/=]+"
 
@@ -292,6 +298,9 @@ def mask_secrets(texto):
     prosa (`` `secrets:` el bloque ``), no un secreto; antes salía
     `` `secrets:*** el bloque ``. Ni `secrets: inherit`, la palabra clave con
     la que un workflow reutilizable hereda los secretos del que lo llama.
+    Ni un valor de solo asteriscos (`SOLO_ASTERISCOS`): tachar `"\\*\\*\\*"` en
+    las pruebas de otro filtro le quitaba las barras, y el modelo avisaba de
+    un fallo que el código no tenía (repo-auditor-ia#37).
     """
     texto = _tachar_formatos(texto)
     # Valor entre comillas: se tacha entero, hasta la comilla de cierre de la
@@ -301,15 +310,17 @@ def mask_secrets(texto):
     entre_comillas = r'''((?:api[_-]?key|secret|passw(?:or)?d|token|private[_-]?key)[a-z0-9_]*["']?[ \t]*[:=][ \t]*)(["'])(?!\$\{\{)((?:\\.|(?!\2)[^\\\n])*)\2'''
 
     def ocultar_entre_comillas(match):
-        # Vacío, o `secrets: "inherit"` (la palabra clave con comillas): no son secretos.
-        if not match.group(3) or (match.group(3) == "inherit" and re.match(
+        # Vacío, solo asteriscos o `secrets: "inherit"` (la palabra clave con
+        # comillas): no son secretos.
+        if not match.group(3) or SOLO_ASTERISCOS.fullmatch(match.group(3)) or (
+                match.group(3) == "inherit" and re.match(
                 r"secrets[\"']?[ \t]*:", match.group(1), re.IGNORECASE)):
             return match.group(0)
         return match.group(1) + match.group(2) + "***" + match.group(2)
     texto = re.sub(entre_comillas, ocultar_entre_comillas, texto, flags=re.IGNORECASE)
     patron = r'''((?:api[_-]?key|secret|passw(?:or)?d|token|private[_-]?key)[a-z0-9_]*["']?[ \t]*[:=][ \t]*["']?)(?!\$\{\{)([^\s"',;}]+)'''
     def ocultar(match):
-        if not match.group(2).strip("`"):
+        if not match.group(2).strip("`") or SOLO_ASTERISCOS.fullmatch(match.group(2)):
             return match.group(0)
         if match.group(2).strip("`") == "inherit" and re.match(
                 r"secrets[\"']?[ \t]*:", match.group(1), re.IGNORECASE):

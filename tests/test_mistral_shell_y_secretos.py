@@ -109,6 +109,33 @@ class TestSecretos(unittest.TestCase):
             with self.subTest(linea=linea):
                 self.assertEqual(mr.mask_secrets(linea), linea)
 
+    def test_no_altera_un_valor_que_solo_son_asteriscos(self):
+        # Son pruebas de otro filtro, no secretos. Al tacharlas se perdían las
+        # barras de `\*\*\*` y el modelo avisaba de asteriscos sin escapar que
+        # el código no tenía (repo-auditor-ia#37, caso n37 de su evaluación).
+        prefijo = "gh" + "p_"
+        for linea in (
+                """check "a" '"apiKey": "\\*\\*\\*"'""",
+                "check \"b\" 'GITHUB_TOKEN=%s\\*\\*\\*'" % prefijo,
+                """grep -qE 'quoted\\.yml:1:# TODO password="\\*\\*\\*"$'""",
+                """check "c" 'quoted\\.yml:2:.*password="\\*\\*\\*" token=\\*\\*\\*$'""",
+                """check "d" "quoted\\.yml:3:.*password='\\\\*\\\\*\\\\*'$\"""",
+                """check "e" 'quoted\\.yml:4:.*password="\\*\\*\\*$'""",
+                'password="***"', "token=****", "token: %s***" % prefijo):
+            with self.subTest(linea=linea):
+                self.assertEqual(mr.mask_secrets(linea), linea)
+
+    def test_los_asteriscos_no_sirven_para_colar_un_secreto(self):
+        for entrada in ('password="***%s"' % VALOR, 'password="%s***"' % VALOR,
+                        "token=***%s" % VALOR, r"token=\*\*\*%s" % VALOR,
+                        r'api_key="\*\*\* %s"' % VALOR, r"token=\*\*\*$%s" % VALOR,
+                        "password=abcd***"):
+            with self.subTest(entrada=entrada):
+                tachado = mr.mask_secrets(entrada)
+                self.assertNotIn(VALOR, tachado)
+                self.assertNotIn("abcd", tachado)
+                self.assertEqual(mr.mask_secrets(tachado), tachado)
+
     def test_no_tacha_nombres_citados_en_prosa(self):
         # `` `secrets:` el bloque `` salía como `` `secrets:*** el bloque ``:
         # la comilla invertida que cierra el nombre no es un valor.
